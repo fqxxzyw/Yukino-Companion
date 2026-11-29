@@ -11,6 +11,9 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 const state = {
   accessToken: '',
+  expiresAt: 0,
+  refreshedAt: 0,
+  renewalTimer: 0,
   user: null,
   refreshPromise: null,
   refreshProblem: null,
@@ -63,6 +66,11 @@ function acceptSession(data) {
     throw new RequestError('账号服务没有返回完整的登录会话。', {code:'invalid_session'});
   state.authEpoch++;
   state.accessToken = data.accessToken;
+  state.expiresAt = Date.now() + (Number(data.expiresIn) || 900) * 1000;
+  state.refreshedAt = Date.now();
+  clearTimeout(state.renewalTimer);
+  state.renewalTimer = setTimeout(() => { if (!document.hidden) void refreshSession(); },
+    Math.max(1000, state.expiresAt - Date.now() - 60000));
   state.user = data.user;
   state.refreshProblem = null;
   updateHeaderAccount();
@@ -71,6 +79,8 @@ function acceptSession(data) {
 function forgetSession() {
   state.authEpoch++;
   state.accessToken = '';
+  state.expiresAt = 0;
+  clearTimeout(state.renewalTimer);
   state.user = null;
   state.account = null;
   state.refreshProblem = null;
@@ -84,6 +94,7 @@ async function apiFetch(path, {method = 'GET', body, auth = false, retry = true,
   const headers = new Headers({'x-client':'web'});
   if (payload !== undefined) headers.set('content-type','application/json');
   const token = state.accessToken;
+  const userId = state.user?.id;
   if (auth && token) headers.set('authorization', `Bearer ${token}`);
   let response;
   try {
@@ -99,11 +110,14 @@ async function apiFetch(path, {method = 'GET', body, auth = false, retry = true,
   try { data = await response.json(); } catch { data = null; }
   if (response.status === 401 && auth && retry) {
     const currentToken = state.accessToken;
-    if ((currentToken && currentToken !== token) || await refreshSession())
+    if ((currentToken && currentToken !== token) || await refreshSession()) {
+      if (userId && state.user?.id !== userId) throw new RequestError('登录账号已切换，请重新操作。', {code:'account_changed',status:401});
       return apiFetch(path, {method, body, auth, retry:false, signal});
+    }
     if (state.refreshProblem) throw state.refreshProblem;
   }
   if (!response.ok) {
+    if (auth && !retry && response.status === 401 && state.accessToken === token) forgetSession();
     const error = data?.error || {};
     throw new RequestError(error.message || '请求未完成，请稍后重试。', {
       code:error.code || `http_${response.status}`, status:response.status,
@@ -174,7 +188,7 @@ function updateHeaderAccount() {
 function setActiveNav(path) {
   for (const link of $$('.header-nav nav a, .v3-auth-actions a')) {
     const target = new URL(link.href, location.origin);
-    const active = (target.pathname.replace(/\/+$/, '') || '/') === path && (target.hash === location.hash || !target.hash);
+    const active = target.origin === location.origin && (target.pathname.replace(/\/+$/, '') || '/') === path && (target.hash === location.hash || !target.hash);
     if (active) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
   }
 }
@@ -1127,5 +1141,17 @@ function bindGlobal() {
 }
 
 bindGlobal();
+let lastResume = 0;
+function resumeAccount(event) {
+  if (PREVIEW_ONLY || document.hidden || Date.now() - lastResume < 5000) return;
+  const restored = event.type === 'pageshow' && event.persisted;
+  if (!restored && state.accessToken && state.expiresAt - Date.now() > 60000) return;
+  if (!restored && Date.now() - state.refreshedAt < 5000) return;
+  lastResume = Date.now();
+  void refreshSession();
+}
+window.addEventListener('pageshow', resumeAccount);
+window.addEventListener('online', resumeAccount);
+document.addEventListener('visibilitychange', resumeAccount);
 if (!/^\/account\/*$/.test(location.pathname)) void refreshSession();
 renderRoute();

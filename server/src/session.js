@@ -182,8 +182,15 @@ export async function authenticate(request, env, db, now = Date.now()) {
   const header = request.headers.get('authorization') || '';
   if (!/^Bearer\s+/i.test(header)) fail(401, 'missing_token');
   const payload = await verifyAccessToken(header.replace(/^Bearer\s+/i, ''), env, now);
-  const session = await first(db, 'SELECT * FROM sessions WHERE id = ?', payload.sid);
-  if (!session || session.revoked_at || Number(session.absolute_expires_at) <= now) fail(401, 'session_revoked');
+  let session = await first(db, 'SELECT * FROM sessions WHERE id = ?', payload.sid);
+  if (!session || session.user_id !== payload.sub || Number(session.absolute_expires_at) <= now) fail(401, 'session_revoked');
+  // Another website can rotate the same web cookie while this page still holds
+  // an unexpired access token. Honor it only while the same family is active.
+  if (session.revoked_at && session.replaced_by && session.client === 'web') {
+    session = await first(db, "SELECT * FROM sessions WHERE family_id = ? AND user_id = ? AND client = 'web' AND revoked_at IS NULL AND absolute_expires_at > ? AND idle_expires_at > ? ORDER BY created_at DESC LIMIT 1",
+      session.family_id, session.user_id, now, now);
+  }
+  if (!session || session.revoked_at) fail(401, 'session_revoked');
   if (Number(session.idle_expires_at) <= now) fail(401, 'session_expired');
   const user = await first(db, 'SELECT * FROM users WHERE id = ?', payload.sub);
   if (!user || user.status !== 'active') fail(401, 'account_unavailable');
@@ -219,8 +226,9 @@ export async function listSessions(db, userId, currentSessionId, now = Date.now(
   }));
 }
 
-export function refreshCookie(token, {maxAge, secure = true, path = '/api/v1/auth', persistent = true} = {}) {
+export function refreshCookie(token, {maxAge, secure = true, path = '/api/v1/auth', persistent = true, domain = ''} = {}) {
   const parts = [`${REFRESH_COOKIE}=${encodeURIComponent(token || '')}`, `Path=${path}`, 'HttpOnly', 'SameSite=Lax'];
+  if (domain) parts.push(`Domain=${domain}`);
   if (persistent) parts.push(`Max-Age=${Math.max(0, Math.floor(maxAge || 0))}`);
   if (secure) parts.push('Secure');
   return parts.join('; ');

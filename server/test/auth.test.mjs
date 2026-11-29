@@ -126,6 +126,38 @@ test('web session uses HttpOnly cookie and never returns the refresh token in JS
   assert.match(refreshed.headers.get('set-cookie') || '', /Max-Age=2592000/);
 });
 
+test('all web origins can use existing access tokens until expiration across shared refreshes and logout', async () => {
+  const host = 'https://yukino.fqxxzyw.cn';
+  const origins = [host, 'https://fqxxzyw.cn', 'https://www.fqxxzyw.cn', 'https://loveyukino.fqxxzyw.cn'];
+  const app = await createTestApp({env:{ALLOWED_ORIGINS:origins.join(',')}});
+  await app.register(EMAIL, PASSWORD);
+  const call = async (path, origin, {method = 'GET', cookie, token, body} = {}) => {
+    const headers = new Headers({origin, 'X-Client':'web'});
+    if (cookie) headers.set('cookie', cookie);
+    if (token) headers.set('authorization', 'Bearer ' + token);
+    if (body) headers.set('content-type','application/json');
+    return app.api.handle(new Request(host + path, {method,headers,body:body && JSON.stringify(body)}));
+  };
+  const sharedCookie = response => cookieHeader(response.headers.getSetCookie().find(value => value.includes('Domain=.fqxxzyw.cn')));
+  const login = await call('/api/v1/auth/login', origins[0], {method:'POST',body:{email:EMAIL,password:PASSWORD,client:'web'}});
+  assert.equal(login.status,200);
+  const original = (await login.json()).accessToken;
+  let cookie = sharedCookie(login);
+  const tokens = [original];
+  for (const origin of [...origins.slice(1),origins[0]]) {
+    const refresh = await call('/api/v1/auth/refresh', origin, {method:'POST',cookie,body:{client:'web'}});
+    assert.equal(refresh.status,200);
+    assert.equal(refresh.headers.get('access-control-allow-origin'),origin);
+    cookie = sharedCookie(refresh);
+    tokens.push((await refresh.json()).accessToken);
+    assert.equal((await call('/api/v1/me',origin,{token:original})).status,200);
+  }
+  const logout = await call('/api/v1/auth/logout', origins[1], {method:'POST',token:original});
+  assert.equal(logout.status,200);
+  for (const token of tokens) assert.equal((await call('/api/v1/me',origins[3],{token})).status,401);
+  assert.equal((await call('/api/v1/auth/refresh', origins[2], {method:'POST',cookie,body:{client:'web'}})).status,401);
+});
+
 test('password change revokes other sessions and immediately invalidates old access tokens', async () => {
   const app = await createTestApp();
   const user = await app.register(EMAIL, PASSWORD);

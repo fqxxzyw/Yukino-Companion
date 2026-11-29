@@ -25,7 +25,7 @@ MAIL_FROM_EMAIL = "fqxxzyw@gmail.com"
 MAIL_FROM_NAME = "Yukino Companion"
 # Production origins, comma separated (custom domain plus workers.dev fallback);
 # never use "*".
-ALLOWED_ORIGINS = "https://yukino.fqxxzyw.cn,https://yukino-api.fqxxzyw.workers.dev"
+ALLOWED_ORIGINS = "https://fqxxzyw.cn,https://www.fqxxzyw.cn,https://yukino.fqxxzyw.cn,https://archive.fqxxzyw.cn,https://loveyukino.fqxxzyw.cn,https://yukino-api.fqxxzyw.workers.dev"
 
 [[d1_databases]]
 binding = "DB"

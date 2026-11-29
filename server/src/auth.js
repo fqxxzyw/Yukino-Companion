@@ -260,15 +260,25 @@ function sessionResponse({user, session, env, request, now, client}) {
   }));
 }
 
+function cookieDomain(request) {
+  const host = new URL(request.url).hostname.toLowerCase();
+  return host === 'fqxxzyw.cn' || host.endsWith('.fqxxzyw.cn') ? '.fqxxzyw.cn' : '';
+}
+
 function setCookieHeaders(response, token, request, env, {maxAgeSeconds = Math.floor(SESSION_IDLE_MS / 1000), persistent = true} = {}) {
   const secure = config(env).secureCookie || new URL(request.url).protocol === 'https:';
-  response.headers.append('set-cookie', refreshCookie(token, {maxAge: maxAgeSeconds, secure, persistent}));
+  const domain = cookieDomain(request);
+  // Remove the legacy host-only cookie before issuing the shared cookie.
+  if (domain) response.headers.append('set-cookie', refreshCookie('', {maxAge: 0, secure}));
+  response.headers.append('set-cookie', refreshCookie(token, {maxAge: maxAgeSeconds, secure, persistent, domain}));
   return response;
 }
 
 function clearCookie(response, request, env) {
   const secure = config(env).secureCookie || new URL(request.url).protocol === 'https:';
+  const domain = cookieDomain(request);
   response.headers.append('set-cookie', refreshCookie('', {maxAge: 0, secure}));
+  if (domain) response.headers.append('set-cookie', refreshCookie('', {maxAge: 0, secure, domain}));
   return response;
 }
 
@@ -435,7 +445,7 @@ export async function refresh({request, env, db, body, now = Date.now()}) {
 
 export async function logout({request, env, db, now = Date.now()}) {
   const {user, session} = await authenticate(request, env, db, now);
-  await revokeSession(db, session.id, now);
+  await revokeFamily(db, session.family_id, now);
   await audit(db, user.id, 'logout', session.client, now);
   return clearCookie(json({ok: true}), request, env);
 }
