@@ -18,6 +18,7 @@ import {bindCandidateModelControls} from './candidate-model-controls.mjs';
 import {bindCandidateBeret} from './beret-interaction.mjs';
 import {bindApprovedBeret,seatApprovedBeret} from './approved-beret.mjs';
 import {bindHeadGesture,HEAD_GESTURE_IDS} from './head-gesture.mjs';
+import {bindDialogueMotion} from './dialogue-motion.mjs';
 import {restoreCandidateMaterialMaps} from './candidate-model-materials.mjs';
 import {bindConversationExpression,conversationExpression} from './conversation-expression.mjs';
 import {bindAnimeReactions} from './anime-reactions/index.mjs';
@@ -127,6 +128,7 @@ export class GlbAvatarRenderer{
   );
   this.groundShadow.rotation.x=-Math.PI/2;this.groundShadow.position.y=.004;this.groundShadow.visible=false;this.scene.add(this.groundShadow);
   this.resizeObserver=new ResizeObserver(()=>this.resize());this.resizeObserver.observe(container);this.resize();this.setEnvironment();this.last=performance.now();this.nextMicro=performance.now()+12000;this.nextHeadGesture=performance.now()+16000;
+  this.customMotions=new Map();this.refreshCustomMotions();this.offCustomMotions=this.api?.onDialogueMotionsUpdated?.(()=>this.refreshCustomMotions())||null;
   this.renderFrame=this.renderFrame.bind(this);this.frame=requestAnimationFrame(this.renderFrame);
   this.headGestureEvent=event=>{const name=event?.detail?.name??event?.detail;if(typeof name==='string')this.setHeadGesture(name)};
   this.container.addEventListener('yukino:head-gesture',this.headGestureEvent);
@@ -214,11 +216,12 @@ export class GlbAvatarRenderer{
    walkingContract(entry,new Map(gltf.animations.map(clip=>[clip.name,clip])));await restoreCandidateMaterialMaps(gltf,entry);applyRenderStyle(gltf.scene,this.renderStyle,{candidate:entry.faceChannel||entry.runtimeCandidate});applyEightWeightSkinning(gltf,skinning);
   }catch(error){disposeObject(gltf.scene);throw error;}
   gltf.scene.updateMatrixWorld(true);const sourceBounds=new THREE.Box3().setFromObject(gltf.scene),size=sourceBounds.getSize(new THREE.Vector3());if(![size.x,size.y,size.z].every(Number.isFinite)||size.y<=0){disposeObject(gltf.scene);throw Error('人物尺寸无效。');}
-  let garmentBinding,candidateControls,beret,expression,anime,headGesture;
+  let garmentBinding,candidateControls,beret,expression,anime,headGesture,dialogueMotion;
   try{
    candidateControls=bindCandidateModelControls(gltf,entry.faceChannel||entry.runtimeCandidate);
    expression=bindConversationExpression(gltf.scene,entry.faceChannel||entry.runtimeCandidate);
    headGesture=bindHeadGesture(gltf);
+   dialogueMotion=bindDialogueMotion(gltf);
    garmentBinding=bindNormalGarment(gltf.scene,entry,THREE);
    anime=bindAnimeReactions({gltf,entry});
    await anime?.ready;
@@ -226,7 +229,7 @@ export class GlbAvatarRenderer{
    if(entry.approvedBeret)beret=bindApprovedBeret(gltf,{sourceBounds,modelId:entry.id,reducedMotion:this.reducedMotion,onPenalty:event=>this.onBeretPenalty?.(event)});
    else if(entry.runtimeCandidate==='beret'&&(entry.compatibilityBaseSha256??entry.sha256)==='03dbd98f767d8214bea7ee3bcfface63a44934bcd635637e0fcec22a34e98fd8')beret=bindCandidateBeret(gltf);
   }catch(error){garmentBinding?.dispose();anime?.dispose();disposeObject(gltf.scene);throw error;}
-  return {entry,gltf,sourceBounds,size,garmentBinding,candidateControls,beret,expression,anime,headGesture,touchZones:bindAvatarTouchZones(gltf,entry)};
+  return {entry,gltf,sourceBounds,size,garmentBinding,candidateControls,beret,expression,anime,headGesture,dialogueMotion,touchZones:bindAvatarTouchZones(gltf,entry)};
  }
  setWardrobe(models){
   const list=Array.isArray(models)?models:null;
@@ -440,6 +443,7 @@ export class GlbAvatarRenderer{
   // exactly like a direct outfit change.
   if(prepared.entry.approvedBeret&&!prepared.beret)prepared.beret=bindApprovedBeret(prepared.gltf,{sourceBounds:prepared.sourceBounds,modelId:prepared.entry.id,reducedMotion:this.reducedMotion,onPenalty:event=>this.onBeretPenalty?.(event)});
   if(!prepared.headGesture)prepared.headGesture=bindHeadGesture(prepared.gltf);
+  if(!prepared.dialogueMotion)prepared.dialogueMotion=bindDialogueMotion(prepared.gltf);
   const idleName=prepared.entry.defaultClip||'Idle_Breathe';
   if(prepared.entry.approvedV2&&!prepared.gltf.animations.some(clip=>clip.name===idleName))throw Error('该服装缺少已通过的垂臂待机动作，已保留当前人物。');
   // Loading/exit can span a settings change. Apply the latest style before
@@ -483,20 +487,59 @@ export class GlbAvatarRenderer{
   const clip={shy_talking:'Think_Downcast',happy:'Nod_Subtle',pout:'Look_Left',angry:'Reject_Gentle'}[id];
   if(clip&&!this.play(clip)&&id==='angry')this.play('Look_Left');
  }
- reactToReply(text){
+ refreshCustomMotions(){
+  if(!this.api?.dialogueMotionsList)return;
+  Promise.resolve(this.api.dialogueMotionsList({includeRuntime:true})).then(items=>{
+   if(this.disposed||!Array.isArray(items))return;
+   const next=new Map();
+   for(const item of items)if(item?.actionId&&item?.runtime)next.set(item.actionId,item.runtime);
+   this.customMotions=next;
+  }).catch(()=>{});
+ }
+ playDialogueMotion(id,strength=1){
+  if(!id||id==='none'||this.disposed||this.visible===false||document.hidden||this.reducedMotion||this.turntable||this.walkingMotion||this.walkExitHeld||this.transitionAnimation||this.currentPrepared?.beret?.active)return false;
+  const driver=this.currentPrepared?.dialogueMotion;
+  if(!driver)return false;
+  if(id.startsWith('custom:')){
+   const runtime=this.customMotions?.get(id);
+   if(runtime&&driver.play(id,{strength,customRuntime:runtime})){this.nextMicro=performance.now()+14000;this.nextHeadGesture=performance.now()+16000;return true;}
+   return false;
+  }
+  const clipMap={nod_gentle:'Nod_Subtle',glance_thoughtful:'Thoughtful_Glance',shake_gentle:'Gentle_Disagreement',courtesy_bow:'Greet_Reserved'};
+  const speaking=Boolean(this.audioPlayer?.getSnapshot?.()?.playing||this.speechMotion);
+  const mappedClip=clipMap[id];
+  if(!speaking&&mappedClip&&Object.hasOwn(this.entry?.clips||{},mappedClip)&&this.play(mappedClip)){
+   this.nextMicro=performance.now()+14000;
+   if(this.container?.dataset)this.container.dataset.dialogueMotion=id;
+   return true;
+  }
+  if(driver.play(id,{strength})){
+   this.currentPrepared?.headGesture?.cancel();
+   this.nextMicro=performance.now()+14000;
+   this.nextHeadGesture=performance.now()+16000;
+   return true;
+  }
+  return false;
+ }
+ reactToReply(text,performance=null){
   const cue=conversationExpression(text);
+  const requestedExpr=performance?.expression&&performance.expression!=='none'?performance.expression:'';
+  const requestedMotion=performance?.motion&&performance.motion!=='none'?performance.motion:'';
+  if(requestedMotion)this.playDialogueMotion(requestedMotion,performance?.motionStrength??1);
   if(this.currentPrepared?.anime){
-   const reaction=animeReplyCue(text);
-   if(reaction&&this.reactToExpression(reaction))this.reactionLegacyCue=cue;
+   const reaction=requestedExpr||animeReplyCue(text);
+   if(reaction&&this.reactToExpression(reaction))this.reactionLegacyCue=cue||reaction;
    return;
   }
-  this.replyExpression=cue?{cue,started:performance.now()}:null;
+  const fallbackCue=requestedExpr==='surprise'?'surprise':requestedExpr==='confused'?'thoughtful':requestedExpr==='happy'||requestedExpr==='heart'?'warm':cue;
+  this.replyExpression=fallbackCue?{cue:fallbackCue,started:performance.now()}:null;
  }
  cancelReaction(){
   this.currentPrepared?.anime?.stopEmotion();
   this.currentPrepared?.expression?.restore();
+  this.currentPrepared?.dialogueMotion?.cancel();
   this.replyExpression=null;this.reactionLegacyCue='';this.reactionTime=undefined;this.touchReaction=false;
-  delete this.container.dataset.animeReaction;delete this.container.dataset.conversationExpression;
+  delete this.container.dataset.animeReaction;delete this.container.dataset.conversationExpression;delete this.container.dataset.dialogueMotion;
  }
  disposeReaction(){this.cancelReaction();this.currentPrepared?.anime?.dispose();}
  setVisible(value){this.visible=value!==false;if(this.groundShadow)this.groundShadow.visible=this.visible&&Boolean(this.root);if(!this.visible)this.cancelReaction();}
@@ -639,8 +682,8 @@ export class GlbAvatarRenderer{
    if(state.done&&!turntable.finished){turntable.finished=true;turntable.resolve?.(true);}
    return;
   }
-  const candidate=this.candidateControls,beret=this.currentPrepared?.beret,expression=this.currentPrepared?.expression,anime=this.currentPrepared?.anime;
-  anime?.restore();expression?.restore();beret?.restoreFace();this.currentPrepared?.headGesture?.restore();
+  const candidate=this.candidateControls,beret=this.currentPrepared?.beret,expression=this.currentPrepared?.expression,anime=this.currentPrepared?.anime,dialogueMotion=this.currentPrepared?.dialogueMotion;
+  anime?.restore();expression?.restore();beret?.restoreFace();dialogueMotion?.restore();this.currentPrepared?.headGesture?.restore();
   const walking=this.walkingMotion;if(walking)this.advanceWalking(dt);
   const snapshot=this.audioPlayer?.getSnapshot?.();this.updateSpeechMotion(snapshot,dt);
   const bodyClip=this.currentAction?.getClip?.().name,headAvailable=!snapshot?.playing&&!walking&&!this.speechMotion&&(!bodyClip||bodyClip===(this.entry?.defaultClip||'Idle_Breathe'));this.gazeBlend=Math.max(0,Math.min(1,(this.gazeBlend??1)+(headAvailable?dt/.2:-dt/.08)));
@@ -667,8 +710,10 @@ export class GlbAvatarRenderer{
    }
   }
   if(interactionActive&&!this.reducedMotion&&!walking&&!this.speechMotion)headGesture?.update(dt);
-  if(!this.reducedMotion&&!walking&&!this.walkExitHeld&&!this.speechMotion&&!snapshot?.playing&&this.activity==='idle'&&!this.hasCompetingBodyAction()&&!beret?.active&&headGesture&&!headGesture.active&&now>=this.nextHeadGesture){this.nextHeadGesture=now+18000+Math.random()*14000;headGesture.play(HEAD_GESTURE_IDS[Math.floor(Math.random()*HEAD_GESTURE_IDS.length)]);}
-  if(!this.reducedMotion&&!walking&&!this.walkExitHeld&&!this.speechMotion&&!snapshot?.playing&&this.activity==='idle'&&!this.hasCompetingBodyAction()&&!beret?.active&&now>=this.nextMicro){this.nextMicro=now+(candidate?14000:16000)+Math.random()*(candidate?9000:12000);const clips=microClipNames(this.entry,this.clips);if(clips.length)this.play(clips[Math.floor(Math.random()*clips.length)]);}
+  const activeDialogueMotion=interactionActive&&!this.reducedMotion&&!walking&&!beret?.active?dialogueMotion?.update(dt):null;
+  if(this.container?.dataset){if(activeDialogueMotion)this.container.dataset.dialogueMotion=activeDialogueMotion.id;else if(!dialogueMotion?.active)delete this.container.dataset.dialogueMotion;}
+  if(!this.reducedMotion&&!walking&&!this.walkExitHeld&&!this.speechMotion&&!snapshot?.playing&&this.activity==='idle'&&!this.hasCompetingBodyAction()&&!beret?.active&&!dialogueMotion?.active&&headGesture&&!headGesture.active&&now>=this.nextHeadGesture){this.nextHeadGesture=now+18000+Math.random()*14000;headGesture.play(HEAD_GESTURE_IDS[Math.floor(Math.random()*HEAD_GESTURE_IDS.length)]);}
+  if(!this.reducedMotion&&!walking&&!this.walkExitHeld&&!this.speechMotion&&!snapshot?.playing&&this.activity==='idle'&&!this.hasCompetingBodyAction()&&!beret?.active&&!dialogueMotion?.active&&now>=this.nextMicro){this.nextMicro=now+(candidate?14000:16000)+Math.random()*(candidate?9000:12000);const clips=microClipNames(this.entry,this.clips);if(clips.length)this.play(clips[Math.floor(Math.random()*clips.length)]);}
   this.updateGarment(dt,{visible:!document.hidden});
   if(visible&&!this.reducedMotion)this.currentPrepared?.gltf.userData?.vrm?.update(dt);
   if(interactionActive&&beret?.active)beret.positionHat();
@@ -707,5 +752,5 @@ export class GlbAvatarRenderer{
  }
 
  async greet(){if(!this.reducedMotion)this.play('Nod_Subtle');}
- dispose(){this.cancelTurntable();this.clearRingCache();this.flushDisposal();this.disposeBlink();this.disposeGarment();this.currentPrepared?.headGesture?.cancel();this.currentPrepared?.beret?.dispose();this.disposeReaction();this.container.removeEventListener('yukino:head-gesture',this.headGestureEvent);if(this.blinkVisibility)document.removeEventListener('visibilitychange',this.blinkVisibility);this.stopSpeechMotion(true);this.speechDirector?.reset();this.loadController?.dispose();this.key?.shadow?.dispose();this.groundShadow?.geometry.dispose();this.groundShadow?.material.dispose();this.resetTransition();this.disposed=true;this.epoch++;cancelAnimationFrame(this.frame);this.resizeObserver.disconnect();this.mixer?.stopAllAction();if(this.root){this.mixer?.uncacheRoot(this.root);disposeObject(this.root)}this.gl.domElement.removeEventListener('webglcontextlost',this.contextLost);if(this.contextRestored)this.gl.domElement.removeEventListener('webglcontextrestored',this.contextRestored);this.authoredPose=[];this.basePosition=null;this.bodyActions?.clear();this.gl.dispose();this.gl.domElement.remove();}
+ dispose(){this.offCustomMotions?.();this.offCustomMotions=null;this.cancelTurntable();this.clearRingCache();this.flushDisposal();this.disposeBlink();this.disposeGarment();this.currentPrepared?.dialogueMotion?.cancel();this.currentPrepared?.headGesture?.cancel();this.currentPrepared?.beret?.dispose();this.disposeReaction();this.container.removeEventListener('yukino:head-gesture',this.headGestureEvent);if(this.blinkVisibility)document.removeEventListener('visibilitychange',this.blinkVisibility);this.stopSpeechMotion(true);this.speechDirector?.reset();this.loadController?.dispose();this.key?.shadow?.dispose();this.groundShadow?.geometry.dispose();this.groundShadow?.material.dispose();this.resetTransition();this.disposed=true;this.epoch++;cancelAnimationFrame(this.frame);this.resizeObserver.disconnect();this.mixer?.stopAllAction();if(this.root){this.mixer?.uncacheRoot(this.root);disposeObject(this.root)}this.gl.domElement.removeEventListener('webglcontextlost',this.contextLost);if(this.contextRestored)this.gl.domElement.removeEventListener('webglcontextrestored',this.contextRestored);this.authoredPose=[];this.basePosition=null;this.bodyActions?.clear();this.gl.dispose();this.gl.domElement.remove();}
 }

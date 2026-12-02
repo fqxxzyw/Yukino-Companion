@@ -41,10 +41,10 @@ class LocalStatement {
 }
 
 export class NodeD1 {
-  constructor(filename = ':memory:') {
-    this.sqlite = new DatabaseSync(filename);
+  constructor(filename = ':memory:', {readOnly=false}={}) {
+    this.sqlite = new DatabaseSync(filename, {readOnly});
     this.sqlite.exec('PRAGMA foreign_keys = ON;');
-    this.sqlite.exec('PRAGMA journal_mode = WAL;');
+    if (!readOnly) this.sqlite.exec('PRAGMA journal_mode = WAL;');
   }
   prepare(sql) {
     if (typeof sql !== 'string' || !sql.trim()) throw new Error('empty SQL');

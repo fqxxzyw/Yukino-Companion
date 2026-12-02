@@ -74,7 +74,7 @@ export default function CharacterPanel({side, width, onChange, onSettings, onInt
   useEffect(()=>{runtime?.setWardrobe?.(availableOutfits)},[runtime,outfitKey]);
   useEffect(()=>{runtime?.setActivity?.(activity)},[runtime,activity]);
   const lastReply=useRef(null);
-  useEffect(()=>{if(active&&modelStatus.phase==='ready'&&expressionReply?.id&&expressionReply.id!==lastReply.current){lastReply.current=expressionReply.id;activeRenderer?.reactToReply?.(expressionReply.text)}},[expressionReply,activeRenderer,active,modelStatus.phase]);
+  useEffect(()=>{if(active&&modelStatus.phase==='ready'&&expressionReply?.id&&expressionReply.id!==lastReply.current){lastReply.current=expressionReply.id;activeRenderer?.reactToReply?.(expressionReply.text,expressionReply.performance)}},[expressionReply,activeRenderer,active,modelStatus.phase]);
   useEffect(()=>{if(touchFeedback)playTouchReaction(activeRenderer,touchFeedback)},[touchFeedback]);
   useEffect(()=>{runtime?.setReducedMotion?.(reducedMotion)},[runtime,reducedMotion]);
   useEffect(()=>{if(!menuOpen)return;const close=event=>{

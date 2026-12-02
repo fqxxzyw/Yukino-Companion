@@ -30,11 +30,11 @@ function motionEditorFile(url, characterRoot) {
     const file = path.basename(name);
     if (file !== '.' && file !== '..') return path.join(editorRoot, 'assets', file);
   }
-  const model = /^\/models\/(Yukino0[1-7]_[a-zA-Z0-9_]+\.glb)$/.exec(name);
+  const model = /^\/models\/((?:0[1-9]-[a-z0-9-]+|Yukino0[1-7]_[a-zA-Z0-9_]+)\.glb)$/.exec(name);
   return model ? path.join(characterRoot, model[1]) : null;
 }
 
-function createMotionEditor({ BrowserWindow, ipcMain, net, protocol, screen, session, development, getCompanionModel, getUpdater, showAppUpdates, additionalSchemes = [] }) {
+function createMotionEditor({ BrowserWindow, ipcMain, net, protocol, screen, session, development, getCompanionModel, getUpdater, showAppUpdates, dialogueMotionStore, onDialogueMotionsChanged, additionalSchemes = [] }) {
   protocol?.registerSchemesAsPrivileged([{
     scheme, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
   }, ...additionalSchemes]);
@@ -102,6 +102,22 @@ function createMotionEditor({ BrowserWindow, ipcMain, net, protocol, screen, ses
       const request = requestedModel;
       const result = await getCompanionModel(request.id);
       if (!trustedEditor(event) || requestedModel !== request) throw Error('模型请求已失效。');
+      return result;
+    });
+    ipcMain.handle('studio:dialogue-motions-list', async (event) => {
+      if (!trustedEditor(event) || !dialogueMotionStore) return [];
+      return dialogueMotionStore().list();
+    });
+    ipcMain.handle('studio:dialogue-motion-save', async (event, payload) => {
+      if (!trustedEditor(event) || !dialogueMotionStore) throw Error('不允许的调用');
+      const saved = await dialogueMotionStore().save(payload);
+      await onDialogueMotionsChanged?.();
+      return saved;
+    });
+    ipcMain.handle('studio:dialogue-motion-delete', async (event, id) => {
+      if (!trustedEditor(event) || !dialogueMotionStore) throw Error('不允许的调用');
+      const result = await dialogueMotionStore().remove(id);
+      await onDialogueMotionsChanged?.();
       return result;
     });
     return partition;

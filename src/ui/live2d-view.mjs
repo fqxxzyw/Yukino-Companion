@@ -59,7 +59,7 @@ export async function createLive2DView(host,{audioPlayer,onStatus,viewerUrl,onFi
   return true;
  };
  renderer.reactToTouch=renderer.reactToExpression;
- renderer.reactToReply=text=>renderer.reactToExpression(animeReplyCue(text));
+ renderer.reactToReply=(text,performance=null)=>renderer.reactToExpression((performance?.expression&&performance.expression!=='none'?performance.expression:'')||animeReplyCue(text));
  renderer.dispose=()=>{disposed=true;clearReaction();delete host.dataset.live2dReady;dispose();};
  renderer.ready.then(()=>{if(disposed)return;host.dataset.live2dReady='true';renderer.supportsAnimeReactions=true;onStatus?.({phase:'ready',message:'Live2D 雪乃'});onFirstFrame?.();},()=>{});
  return renderer;

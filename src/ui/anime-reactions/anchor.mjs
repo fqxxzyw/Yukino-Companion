@@ -11,20 +11,31 @@ const skinMaterials = {
   swimsuit: 'REVIEW_skin__Material_head.001',
   'twin-tail': 'REVIEW_skin__Material_head.001',
   'winter-uniform': 'Winter face skin | soften mouth-corner normals only',
+  'kimono-v2': ['Material_head | YK GLB'],
+  'summer-uniform-v2': ['Material_head | YK GLB'],
+  'swimsuit-v2': ['YK03 R2 | REVIEW_skin__Material_head.001 | YK GLB', 'Material_head.001 | YK GLB'],
+  'winter-uniform-v2': ['YK04 REG | Face complexion | YK GLB', 'Material_head.001 | YK GLB'],
+  'black-qipao-v2': ['Material_face | YK GLB'],
+  'twin-tail-v2': ['WORK39 | local original skin with isolated smooth lip | YK GLB'],
+  'beret-v2': ['REVIEW_skin__Material_head_EYE_CLEANUP_LOCAL | YK GLB', 'Material_head_EYE_CLEANUP_LOCAL | YK GLB'],
+  'ivory-coat-v2': ['Material_head | YK GLB'],
+  'ice-hooded-winter-v2': ['Material_head | YK GLB'],
 };
 
 export function measureReactionAnchor(gltf, outfit, meshes) {
   const {scene, parser} = gltf;
   const faceMeshIndex = gltf.userData?.localActionFaceMeshIndex;
   const head = gltf.userData?.vrm?.humanoid?.getRawBoneNode('head') ||
-    scene.getObjectsByProperty('isBone', true).find(bone => bone.name === 'head');
+    scene.getObjectsByProperty('isBone', true).find(bone => bone.name === 'head' || bone.name === 'J_Bip_C_Head');
+  const expectedMaterials = [skinMaterials[outfit]].flat().filter(Boolean);
   const skin = meshes.find(mesh => {
+    if (/outline|IrisSurface_Star/i.test(mesh.name)) return false;
     const association = parser?.associations.get(mesh);
     if (faceMeshIndex !== undefined && association?.meshes !== faceMeshIndex) return false;
     const primitive = parser?.json.meshes?.[association?.meshes]?.primitives?.[association?.primitives];
     const original = parser?.json.materials?.[primitive?.material]?.name;
-    return !/outline/i.test(mesh.name) &&
-      (original || mesh.material?.name?.replace(/ · cel preview$/, '')) === skinMaterials[outfit];
+    const materialNames = [original, ...[mesh.material].flat().map(m => m?.name?.replace(/ · cel preview$/, ''))].filter(Boolean);
+    return materialNames.some(name => expectedMaterials.includes(name));
   });
   const positions = skin?.geometry?.getAttribute('position');
   if (!head || !positions) return null;
@@ -59,8 +70,8 @@ export function measureReactionAnchor(gltf, outfit, meshes) {
 
   return {
     anchor, head, headWidth: size.x, headHeight: size.y,
-    cheekHeight: outfit === 'twin-tail' ? -.265 : -.215,
-    cheekWidth: outfit === 'kimono' ? .087 : .112,
+    cheekHeight: (outfit === 'twin-tail' || outfit === 'twin-tail-v2') ? -.265 : -.215,
+    cheekWidth: (outfit === 'kimono' || outfit === 'kimono-v2') ? .087 : .112,
     iconDepth: .54 * size.z / size.x + .08,
     projectToCheek(x, y) {
       ray.ray.origin.set(center.x + x, center.y + y, bounds.max.z + size.x);

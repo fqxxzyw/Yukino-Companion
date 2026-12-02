@@ -43,15 +43,28 @@ if (!env.ACCESS_TOKEN_SECRET || !env.OTP_SECRET || !env.SNAPSHOT_PRIVATE_JWK) {
   console.error('server/.dev.vars 缺少 ACCESS_TOKEN_SECRET、OTP_SECRET 或 SNAPSHOT_PRIVATE_JWK。');
   process.exit(1);
 }
+// Optional loopback development origins for testing other local site clients.
+// This applies only to this local Node server, never to the Worker configuration.
+if (process.env.YUKINO_DEV_ORIGINS) {
+  const origins = process.env.YUKINO_DEV_ORIGINS.split(',').map((value) => value.trim()).filter((value) => {
+    try { const url = new URL(value); return url.origin === value && url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname); }
+    catch { return false; }
+  });
+  env.ALLOWED_ORIGINS = [env.ALLOWED_ORIGINS, ...origins].filter(Boolean).join(',');
+}
 
 await mkdir(dataDir, {recursive: true});
 await mkdir(mailboxDir, {recursive: true});
 const databaseFile = path.join(dataDir, 'dev.db');
+const blogDatabaseFile = path.join(dataDir, 'blog-dev.db');
 if (reset) {
   const {rm} = await import('node:fs/promises');
   await rm(databaseFile, {force: true});
   await rm(`${databaseFile}-wal`, {force: true});
   await rm(`${databaseFile}-shm`, {force: true});
+  await rm(blogDatabaseFile, {force: true});
+  await rm(`${blogDatabaseFile}-wal`, {force: true});
+  await rm(`${blogDatabaseFile}-shm`, {force: true});
 }
 const db = new NodeD1(databaseFile);
 const migrationDir = path.join(serverRoot, 'migrations');
@@ -60,6 +73,14 @@ const migrations = await Promise.all((await readdir(migrationDir)).filter((name)
   sql: await readFile(path.join(migrationDir, name), 'utf8'),
 })));
 migrate(db, migrations);
+const blogDb = new NodeD1(blogDatabaseFile);
+blogDb.exec(await readFile(path.join(serverRoot, 'dev', 'blog-schema.sql'), 'utf8'));
+env.BLOG_DB = blogDb;
+if (process.env.YUKINO_ARCHIVE_DEV_DB) {
+  const filename = path.resolve(process.env.YUKINO_ARCHIVE_DEV_DB);
+  await stat(filename);
+  env.ARCHIVE_DB = new NodeD1(filename, {readOnly:true});
+}
 
 const mailboxFile = path.join(mailboxDir, 'messages.jsonl');
 async function localSink(message) {
@@ -186,7 +207,7 @@ const server = createServer(async (request, response) => {
   try {
     const local = request.socket.remoteAddress === '127.0.0.1' || request.socket.remoteAddress === '::1' || request.socket.remoteAddress === '::ffff:127.0.0.1';
     if (!local) { response.writeHead(403); response.end('loopback only'); return; }
-    const url = new URL(request.url, 'http://127.0.0.1:8787');
+    const url = new URL(request.url, `http://127.0.0.1:${port}`);
     if (url.pathname === '/dev/mailbox' || url.pathname === '/dev/mailbox.json') {
       const result = mailboxResponse(url.pathname.endsWith('.json'));
       response.writeHead(result.status, Object.fromEntries(result.headers));
@@ -236,7 +257,7 @@ server.listen(port, '127.0.0.1', () => {
 });
 
 function shutdown() {
-  server.close(() => { db.close(); process.exit(0); });
+  server.close(() => { db.close(); blogDb.close(); process.exit(0); });
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

@@ -1,4 +1,5 @@
 import './home-effects.mjs';
+import './site-shell.mjs';
 function closeNav() {
   const nav = document.querySelector('#header-nav');
   const toggle = document.querySelector('#nav-toggle');
@@ -21,6 +22,7 @@ const state = {
   routeEpoch: 0,
   timers: new Set(),
   account: null,
+  accountTab: 'skins',
   pendingEmail: '',
 };
 
@@ -845,16 +847,17 @@ async function openAccount() {
     }
   }
   try {
-    const [me, progress, sessions] = await Promise.all([
-      apiFetch('/api/v1/me', {auth: true}),
-      apiFetch('/api/v1/progress', {auth: true}),
+    const [hub, sessions] = await Promise.all([
+      apiFetch('/api/v1/profile/hub', {auth: true}),
       apiFetch('/api/v1/sessions', {auth: true}),
     ]);
+    const progress = hub.companion;
+    if (!hub.user || !progress || !hub.reading) throw new RequestError('个人信息返回不完整，请稍后重试。');
     if(route!==state.routeEpoch)return;
-    state.user = me.user;
-    state.account = progress;
+    state.user = hub.user;
+    state.account = hub;
     updateHeaderAccount();
-    renderAccount(progress, sessions.sessions || []);
+    renderAccount(progress, sessions.sessions || [], hub);
   } catch (error) {
     if(route!==state.routeEpoch)return;
     if (error.status === 401 && !state.accessToken) { navigate('/login', {replace:true}); return; }
@@ -862,13 +865,80 @@ async function openAccount() {
   }
 }
 
+// Keep the viewport at its current height while the selected panel is measured.
+// A damped spring follows later content changes as well as tab changes.
+function bindAccountTabs(view) {
+  const viewport = $('.ac-tab-viewport', view), content = $('.ac-tab-content', view);
+  if (!viewport || !content) return;
+  const tabs = $$('[data-account-tab]', view), panels = $$('[data-account-panel]', view);
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const initialTab = tabs.find(tab => tab.dataset.accountTab === state.accountTab) || tabs[0];
+  for (const tab of tabs) { const selected = tab === initialTab; tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1; }
+  for (const panel of panels) panel.hidden = panel.dataset.accountPanel !== initialTab.dataset.accountTab;
+  let height = content.getBoundingClientRect().height, target = height, velocity = 0, frame = 0, last = 0;
+  viewport.style.height = `${height}px`;
+  function animate(now) {
+    if (!viewport.isConnected) { observer.disconnect(); return; }
+    const dt = Math.min((now - (last || now)) / 1000, 0.032); last = now;
+    velocity += (target - height) * 300 * dt;
+    velocity *= Math.exp(-26 * dt);
+    height += velocity * dt;
+    if (Math.abs(target - height) < .15 && Math.abs(velocity) < .15) {
+      height = target; velocity = 0; frame = 0; last = 0;
+    }
+    viewport.style.height = `${Math.max(0, height)}px`;
+    if (frame) frame = requestAnimationFrame(animate);
+  }
+  function measure() {
+    target = content.getBoundingClientRect().height;
+    if (reduced) { height = target; viewport.style.height = `${height}px`; return; }
+    if (!frame) frame = requestAnimationFrame(animate);
+  }
+  const observer = new ResizeObserver(measure);
+  observer.observe(content);
+  function select(tab, focus = false) {
+    state.accountTab = tab.dataset.accountTab;
+    for (const item of tabs) { const selected = item === tab; item.setAttribute('aria-selected', String(selected)); item.tabIndex = selected ? 0 : -1; }
+    for (const panel of panels) panel.hidden = panel.dataset.accountPanel !== tab.dataset.accountTab;
+    measure();
+    if (focus) tab.focus();
+  }
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => select(tab));
+    tab.addEventListener('keydown', event => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+      select(tabs[next], true);
+    });
+  });
+}
+
 function statusBadge() {
   return `<span class="account-badge online" id="account-status"><span class="dot"></span>已连接 · 进度已同步</span>`;
 }
 
-function renderAccount(progress, sessions) {
+function renderAccount(progress, sessions, hub = state.account) {
+  const reading = hub?.reading || {};
+  const archive = hub?.archive;
+  const bookmarks = Array.isArray(reading.bookmarks) ? reading.bookmarks : [];
+  const likes = Array.isArray(reading.likes) ? reading.likes : [];
+  const comments = Array.isArray(reading.comments) ? reading.comments : [];
+  const checkIns = Array.isArray(progress.checkIns) ? progress.checkIns : [];
+  const notes = Array.isArray(hub?.notes) ? hub.notes : [];
+  const archivePosts = Array.isArray(archive?.posts) ? archive.posts : [];
+  const archiveRevisions = Array.isArray(archive?.revisions) ? archive.revisions : [];
+  const archiveReady = archive && Array.isArray(archive.posts) && Array.isArray(archive.revisions) &&
+    ['postCount', 'revisionCount', 'loginDays'].every(key => archive[key] !== null && archive[key] !== undefined && Number.isFinite(Number(archive[key])) && Number(archive[key]) >= 0);
+  const archiveCount = value => value !== null && value !== undefined && Number.isFinite(Number(value)) ? String(Number(value)) : '—';
+  const archiveProfileLink = `https://loveyukino.fqxxzyw.cn/#/members/profile/${encodeURIComponent(hub?.user?.id || '')}`;
+  const revisionState = state => new Map([['approved', '已通过'], ['pending', '待审核'], ['rejected', '未通过'], ['draft', '草稿']]).get(state) || '';
+  const articleLink = slug => `https://fqxxzyw.cn/blog/${encodeURIComponent(slug || '')}`;
+  const articles = (items, empty) => items.length ? `<ul class="ac-reading-list">${items.map(item => `<li><a href="${articleLink(item.slug)}" target="_blank" rel="noopener noreferrer">${escapeText(item.title || item.slug || '文章')}</a><time>${formatDate(item.createdAt)}</time></li>`).join('')}</ul>` : `<p class="ac-empty">${empty}</p>`;
   const skins=Array.isArray(progress?.skins)?progress.skins.filter(x=>typeof x?.id==='string'):[];
-  const unlocked = skins.filter((skin) => skin.unlocked && skin.kind !== 'base').length;
+  const unlocked = skins.filter((skin) => skin.unlocked).length;
+  const nextAffection = skins.filter(skin => skin.kind === 'affection' && !skin.unlocked && Number(skin.target) > Number(progress.affection)).sort((a,b) => a.target - b.target)[0];
+  const outfitImages = {'kimono-v2':'01','summer-uniform-v2':'02','swimsuit-v2':'03','winter-uniform-v2':'04','qipao-v2':'05','twin-tail-v2':'06','beret-v2':'07','ivory-coat-v2':'08','ice-hooded-winter-v2':'09'};
   const email = state.user?.email || '';
   const nickname = state.user?.nickname || '';
   const displayName = nickname || '我的账号';
@@ -884,7 +954,7 @@ function renderAccount(progress, sessions) {
             ${statusBadge()}
           </div>
           <h1>${escapeText(displayName)}</h1>
-          <p class="ac-email">${escapeText(email || '账号信息读取中')}</p>
+          <p class="ac-email">${escapeText(email || '账号信息读取中')} · 加入于 ${formatDate(state.user?.createdAt)}</p>
         </div>
       </div>
     </header>
@@ -899,18 +969,35 @@ function renderAccount(progress, sessions) {
             <article><strong>${Number(progress.loginDays) || 0}</strong><span>累计登录天数</span></article>
             <article><strong>${unlocked}</strong><span>已解锁服装</span></article>
           </div>
-          <div class="ac-skin-block">
-            <div class="ac-subhead"><h3>服装进度</h3><span>共 ${skins.length} 套</span></div>
+          <div class="ac-affection-progress"><div><span>好感度进度</span><span>${nextAffection ? `距离解锁 ${escapeText(nextAffection.label)}：${Number(progress.affection) || 0} / ${Number(nextAffection.target)}` : '已达到当前服装解锁目标'}</span></div>${nextAffection ? `<progress max="${Number(nextAffection.target)}" value="${Number(progress.affection) || 0}" aria-label="距离下一套好感度服装的进度"></progress>` : ''}</div>
+          <nav class="ac-tabs" role="tablist" aria-label="个人中心内容">
+            <button type="button" role="tab" id="tab-skins" aria-controls="panel-skins" aria-selected="true" data-account-tab="skins">服装图鉴</button>
+            <button type="button" role="tab" id="tab-reading" aria-controls="panel-reading" aria-selected="false" tabindex="-1" data-account-tab="reading">收藏与互动</button>
+            <button type="button" role="tab" id="tab-footprints" aria-controls="panel-footprints" aria-selected="false" tabindex="-1" data-account-tab="footprints">足迹与随想</button>
+          </nav>
+          <div class="ac-tab-viewport"><div class="ac-tab-content">
+          <div class="ac-skin-block" id="panel-skins" role="tabpanel" aria-labelledby="tab-skins" data-account-panel="skins">
+            <div class="ac-subhead"><h3>服装进度</h3><span>已解锁 ${unlocked} / ${skins.length} 套</span></div>
             <ul class="skin-list">${skins.length ? skins.map((skin) => {
               const current=Math.max(0,Number(skin.current)||0),target=Math.max(1,Number(skin.target)||1);
               const width=skin.unlocked?100:Math.min(100,Math.round(current/target*100));
               return `<li class="skin-row ${skin.unlocked ? 'unlocked' : ''}">
-                <span class="skin-name">${escapeText(skin.label || SKIN_NAMES[skin.id] || skin.id.replace(/-v1$/, ''))}</span>
+                ${outfitImages[skin.id] ? `<img class="skin-thumbnail" src="/assets/outfits/v2-${outfitImages[skin.id]}.webp" alt="" loading="lazy">` : ''}<span class="skin-name">${escapeText(skin.label || SKIN_NAMES[skin.id] || skin.id.replace(/-v1$/, ''))}</span>
                 <progress class="skin-bar" max="100" value="${width}" aria-label="解锁进度"></progress>
                 <span class="skin-state">${skin.unlocked ? '已解锁' : `${skinLabel(skin.kind)} ${current} / ${target}`}</span>
               </li>`;
             }).join('') : '<li class="empty-state">暂时没有可显示的皮肤条目。</li>'}</ul>
           </div>
+          <section id="panel-reading" role="tabpanel" aria-labelledby="tab-reading" data-account-panel="reading" hidden>
+            <div class="ac-reading-section"><h3>文章收藏 <span>${bookmarks.length}</span></h3>${articles(bookmarks, '还没有收藏文章。')}</div>
+            <div class="ac-reading-section"><h3>点赞记录 <span>${likes.length}</span></h3>${articles(likes, '还没有点赞记录。')}</div>
+            <div class="ac-reading-section"><h3>我的评论 <span>${comments.length}</span></h3>${comments.length ? `<ul class="ac-reading-list">${comments.map(item => `<li class="ac-comment"><div><a href="${articleLink(item.postSlug)}" target="_blank" rel="noopener noreferrer">${escapeText(item.postTitle || item.postSlug || '查看原文')}</a><p>${escapeText(item.content)}</p><time>${formatDate(item.createdAt)}</time></div><button type="button" data-delete-comment="${escapeText(item.id)}">删除</button></li>`).join('')}</ul>` : '<p class="ac-empty">还没有发表过评论。</p>'}</div>
+          </section>
+          <section id="panel-footprints" role="tabpanel" aria-labelledby="tab-footprints" data-account-panel="footprints" hidden>
+            <div class="ac-reading-section"><h3>最近打卡</h3>${checkIns.length ? `<ul class="ac-reading-list">${checkIns.map(item => `<li><span>每日确认</span><time>${escapeText(item.date || formatDate(item.createdAt))}</time></li>`).join('')}</ul>` : '<p class="ac-empty">还没有打卡记录。</p>'}</div>
+            <div class="ac-reading-section"><h3>个人随想</h3>${notes.length ? `<ul class="ac-reading-list">${notes.map(item => `<li>${escapeText(item.content || item.text || '')}</li>`).join('')}</ul>` : '<p class="ac-empty">还没有随想记录。</p>'}</div>
+          </section>
+          </div></div>
           <div class="account-actions ac-actions">
             <button class="button button-primary" type="button" id="checkin-button">${progress.checkedInToday ? '今日已确认' : '今日确认'}</button>
             <button class="button button-quiet" type="button" id="refresh-progress">刷新进度</button>
@@ -919,6 +1006,28 @@ function renderAccount(progress, sessions) {
         </section>
       </div>
       <aside class="ac-side">
+        <section class="account-card ac-card ac-footprint-card" aria-labelledby="reading-footprint-title">
+          <div class="ac-card-head"><div><h2 id="reading-footprint-title">个人主站足迹</h2><p>收藏、点赞与评论</p></div></div>
+          <div class="ac-footprint-stats">
+            <div><strong>${bookmarks.length}</strong><span>文章收藏</span></div>
+            <div><strong>${likes.length}</strong><span>点赞记录</span></div>
+            <div><strong>${comments.length}</strong><span>我的评论</span></div>
+          </div>
+          <div class="ac-footprint-links"><button type="button" id="view-reading-footprints">查看收藏与互动 →</button><a href="https://fqxxzyw.cn/" target="_blank" rel="noopener noreferrer">前往个人主站 ↗</a></div>
+        </section>
+        <section class="account-card ac-card ac-footprint-card" aria-labelledby="archive-footprint-title">
+          <div class="ac-card-head"><div><h2 id="archive-footprint-title">档案馆足迹</h2><p>公开分享与档案修订</p></div></div>
+          ${archiveReady ? `<div class="ac-footprint-stats">
+            <div><strong>${archiveCount(archive.postCount)}</strong><span>公开帖子</span></div>
+            <div><strong>${archiveCount(archive.revisionCount)}</strong><span>已通过修订</span></div>
+            <div><strong>${archiveCount(archive.loginDays)}</strong><span>登录天数</span></div>
+          </div>
+          <details class="ac-footprint-details"><summary>最近的帖子与修订</summary>
+            <div class="ac-reading-section"><h3>最近帖子</h3>${archivePosts.length ? `<ul class="ac-reading-list">${archivePosts.map(item => `<li><span>${escapeText(item.title || item.content || '未命名帖子')}</span><time>${formatDate(item.createdAt)}</time></li>`).join('')}</ul>` : '<p class="ac-empty">还没有公开帖子。</p>'}</div>
+            <div class="ac-reading-section"><h3>最近修订</h3>${archiveRevisions.length ? `<ul class="ac-reading-list">${archiveRevisions.map(item => `<li><span>${escapeText(item.title || item.characterSlug || '未命名修订')}${revisionState(item.state) ? ` · ${revisionState(item.state)}` : ''}</span><time>${formatDate(item.createdAt)}</time></li>`).join('')}</ul>` : '<p class="ac-empty">还没有修订记录。</p>'}</div>
+          </details>` : '<p class="ac-empty">档案数据暂不可用</p>'}
+          <div class="ac-footprint-links"><a href="${archiveProfileLink}" target="_blank" rel="noopener noreferrer">查看档案馆个人页 ↗</a></div>
+        </section>
         <section class="account-card ac-card ac-profile-card" aria-labelledby="profile-title">
           <div class="ac-card-head"><div><h2 id="profile-title">个人资料与安全</h2></div></div>
           <div class="ac-profile-row"><div class="ac-avatar ac-avatar-small" aria-hidden="true">${escapeText(initial)}</div><div><strong>${escapeText(nickname || '还没有昵称')}</strong><small>${escapeText(email)}</small></div></div>
@@ -962,6 +1071,25 @@ function renderAccount(progress, sessions) {
     </div>
   </section>`;
   bindPasswordToggles(view);
+  bindAccountTabs(view);
+  $('#view-reading-footprints', view)?.addEventListener('click', () => {
+    const tab = $('[data-account-tab="reading"]', view);
+    tab?.click();
+    tab?.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center'});
+    tab?.focus({preventScroll: true});
+  });
+  for (const button of $$('[data-delete-comment]', view)) {
+    button.addEventListener('click', async () => {
+      if (!confirm('删除这条评论？')) return;
+      setSubmit(button, true, '删除中…');
+      try {
+        await apiFetch(`/api/v1/profile/comments/${encodeURIComponent(button.dataset.deleteComment)}`, {method:'DELETE', auth:true});
+        button.closest('li')?.remove();
+        toast('评论已删除。');
+        await openAccount();
+      } catch (error) { toast(error.message, {error:true}); setSubmit(button, false, '删除'); }
+    });
+  }
   const passwordDrawer = $('#password-change-drawer', view);
   const openPasswordBtn = $('#open-password-change', view);
   const cancelPasswordBtn = $('#cancel-password-change', view);
@@ -1012,7 +1140,8 @@ function renderAccount(progress, sessions) {
       const data = await apiFetch('/api/v1/me', {method: 'PATCH', auth: true, body: {nickname: value}});
       if (!data?.user) throw new RequestError('没有收到更新后的昵称。');
       if (!nicknameForm.isConnected) return;
-      state.user = {...state.user, ...data.user};
+      state.user = {...state.user, nickname: data.user.nickname};
+      if (hub) hub.user = {...hub.user, nickname: data.user.nickname};
       updateHeaderAccount();
       toast('昵称已更新。');
       renderAccount(progress, sessions);
@@ -1028,7 +1157,7 @@ function renderAccount(progress, sessions) {
       const route=state.routeEpoch;
       const next = await apiFetch('/api/v1/progress/check-in', {method:'POST',auth:true,body:{}});
       if(route!==state.routeEpoch)return;
-      renderAccount(next, sessions);
+      await openAccount();
       toast(next.counted ? '今日已确认。' : '今天已经确认过了，不会重复计天。');
     } catch (error) {
       toast(error.message, {error: true});

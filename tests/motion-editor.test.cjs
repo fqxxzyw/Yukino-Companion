@@ -14,6 +14,10 @@ test('embedded editor serves its built pages, bundles and the host character dir
   assert.equal(resolveFile('assets/editor-chunk_2.js'), path.join(editor, 'assets/editor-chunk_2.js'));
   assert.equal(resolveFile('models/Yukino04_UVPartsClean_PORTABLE.glb'),
     path.join(characters, 'Yukino04_UVPartsClean_PORTABLE.glb'));
+  assert.equal(resolveFile('models/02-summer-v2.glb'),
+    path.join(characters, '02-summer-v2.glb'));
+  assert.equal(resolveFile('models/05-qipao-v2-fixed.glb'),
+    path.join(characters, '05-qipao-v2-fixed.glb'));
 });
 
 test('editor protocol refuses unrelated hosts and paths outside its packaged surface', () => {

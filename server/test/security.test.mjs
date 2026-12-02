@@ -114,6 +114,12 @@ test('CORS and Origin checks reject unknown sites and never use a wildcard', asy
   assert.notEqual(allowed.headers.get('access-control-allow-origin'), '*');
   const preflight = await app.call('/api/v1/auth/login', {method: 'OPTIONS', headers: {origin: 'https://evil.example', 'access-control-request-method': 'POST'}});
   assert.equal(preflight.status, 403);
+  app.env.APP_ENV = 'production';
+  for (const origin of ['https://fqxxzyw.cn', 'https://www.fqxxzyw.cn', 'https://yukino.fqxxzyw.cn', 'https://archive.fqxxzyw.cn', 'https://loveyukino.fqxxzyw.cn']) {
+    const response = await app.call('/api/v1/auth/login', {method: 'OPTIONS', headers: {origin, 'access-control-request-method': 'POST'}});
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get('access-control-allow-origin'), origin);
+  }
 });
 
 test('SQL-injection-shaped input is rejected without damaging the database', async () => {

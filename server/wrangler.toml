@@ -33,5 +33,15 @@ database_name = "yukino-account"
 database_id = "89b0733f-f518-4557-bf69-ff254b80618b"
 migrations_dir = "migrations"
 
+[[d1_databases]]
+binding = "BLOG_DB"
+database_name = "fqxxzyw-blog"
+database_id = "4a72fecb-30ce-4f82-a45e-f8424d3efe3d"
+
+[[d1_databases]]
+binding = "ARCHIVE_DB"
+database_name = "loveyukino-community"
+database_id = "4eae9450-102f-4f72-b70e-4f23b210704b"
+
 [triggers]
 crons = ["17 * * * *"]

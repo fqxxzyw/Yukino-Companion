@@ -739,6 +739,21 @@ function Studio() {
         { label: '导入动作 GLB…', run: () => motionInput.current?.click(), disabled: inputsLocked || !rigReady },
         { label: '保存工程 JSON', run: () => exportFile(false), disabled: armed, shortcut: 'Ctrl+S', separated: true },
         { label: '导出动作 JSON', run: () => exportFile(true), disabled: armed },
+        ...(window.studioWindow?.saveDialogueMotion ? [{
+          label: '同步到对话动作库（API 对话可调用）',
+          run: () => {
+            void (async () => {
+              try {
+                const runtimeJson = writeRuntime(project);
+                const saved = await window.studioWindow!.saveDialogueMotion!({ name: project.name, runtimeJson });
+                setNotice(`已同步「${saved.name}」（${saved.actionId}）至对话动作库，API 对话将随机或按语义调用。`);
+              } catch (err) {
+                setNotice(messageOf(err));
+              }
+            })();
+          },
+          disabled: armed || duration <= 0,
+        }] : []),
         { label: '导出透明人物 PNG', run: () => void exportPortrait(), disabled: !rigReady || stage.loading },
         { label: rig?.format === 'vrm' ? '当前 VRM 请导出动作 JSON' : '导出带动画的 GLB',
           run: () => void exportGlb(), disabled: armed || !rigReady || rig?.format === 'vrm' || duration <= 0 || exportingGlb },
@@ -774,6 +789,17 @@ function Studio() {
             <button onClick={() => motionInput.current?.click()} disabled={inputsLocked || !rigReady}>导入动作</button>
             {project.modelId !== noModelId && !rigReady && !stage.loading && <button onClick={() => setProjectDialog('relink')} disabled={armed}>定位本地模型</button>}
             <button onClick={example} disabled={armed || !rigReady}><Film size={14} /> 动作示例</button>
+            {window.studioWindow?.saveDialogueMotion && <button onClick={() => {
+              void (async () => {
+                try {
+                  const runtimeJson = writeRuntime(project);
+                  const saved = await window.studioWindow!.saveDialogueMotion!({ name: project.name, runtimeJson });
+                  setNotice(`已同步「${saved.name}」至对话动作库`);
+                } catch (err) {
+                  setNotice(messageOf(err));
+                }
+              })();
+            }} disabled={armed || duration <= 0} title="将当前时间线动作保存至 Companion 对话动作库，供 API 对话调用">同步到对话动作库</button>}
             <a href="./player.html" target="_blank" rel="noreferrer" onClick={(event) => {
               if (!window.studioWindow) return;
               event.preventDefault();

@@ -1,0 +1,6 @@
+-- Local development fixture matching fqxxzyw-blog's production schema.
+-- This schema is used only in a separate local SQLite file; it is not a D1 migration.
+CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', content_md TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'Engineering', tags_json TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'published', featured INTEGER NOT NULL DEFAULT 0, read_minutes INTEGER NOT NULL DEFAULT 3, views INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_slug TEXT NOT NULL, user_id TEXT NOT NULL, user_nickname TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY (post_slug) REFERENCES posts(slug) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS bookmarks (user_id TEXT NOT NULL, post_slug TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (user_id, post_slug), FOREIGN KEY (post_slug) REFERENCES posts(slug) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS post_likes (user_id TEXT NOT NULL, post_slug TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (user_id, post_slug), FOREIGN KEY (post_slug) REFERENCES posts(slug) ON DELETE CASCADE);

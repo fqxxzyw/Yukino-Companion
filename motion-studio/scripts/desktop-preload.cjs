@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('studioWindow', {
   getTheme: () => ipcRenderer.invoke('studio:theme-get').catch(() => null),
   getCompanionModelRequest: () => ipcRenderer.invoke('studio:companion-model-request').catch(() => null),
   readCompanionModel: (revision) => ipcRenderer.invoke('studio:companion-model-read', revision),
+  listDialogueMotions: () => ipcRenderer.invoke('studio:dialogue-motions-list').catch(() => []),
+  saveDialogueMotion: (payload) => ipcRenderer.invoke('studio:dialogue-motion-save', payload),
+  deleteDialogueMotion: (id) => ipcRenderer.invoke('studio:dialogue-motion-delete', id),
   onCompanionModel: (callback) => {
     const listener = (_event, request) => callback(request);
     ipcRenderer.on('studio:companion-model', listener);

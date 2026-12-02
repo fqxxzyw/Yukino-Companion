@@ -208,12 +208,12 @@ test('the built-in voice guide reaches detailed, compact and local requests with
 
 test('main-process IPC compiles persisted settings before the real HTTP transport', async () => {
   const {mainHarness} = require('./helpers/main-harness.cjs');
-  const {BILINGUAL_INSTRUCTION} = require('../electron/bilingual.cjs');
+  const {dialogueSkillPrompt} = require('../electron/dialogue-performance.cjs');
   const saved = { profiles: [{ ...remote, id: 'saved-api' }], activeProfile: 'saved-api', conversations: [], persona: 'PERSISTED_PERSONA', useMemory: true, memory: 'PERSISTED_MEMORY', personaStage: 'early' };
   const harness = await mainHarness({state:saved});
   const result = await harness.invoke('chat', {id:'test-request',profileId:'saved-api',messages:[{role:'system',content:'FORGED_SYSTEM'},...prompt]});
   const request = harness.requests[0];
-  assert.equal(request.messages[0].content, buildPersonaPrompt(saved,remote).content + '\n\n' + BILINGUAL_INSTRUCTION);
+  assert.equal(request.messages[0].content, buildPersonaPrompt(saved,remote).content + '\n\n' + dialogueSkillPrompt({customMotions:[],includeBlackboard:false}));
   assert.match(request.messages[0].content, /PERSISTED_PERSONA/);
   assert.match(request.messages[0].content, /PERSISTED_MEMORY/);
   assert.doesNotMatch(JSON.stringify(request), /FORGED_SYSTEM/);

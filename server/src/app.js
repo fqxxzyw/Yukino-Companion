@@ -23,12 +23,19 @@ import {downloadRoute} from './downloads.js';
 import {listCharacters, saveCharacter} from './character-profiles.js';
 import {deleteChat, deleteMemory, getChat, getMemory, getSettings, listMemories, postChat, putMemory, putSettings} from './memory.js';
 import {publicJwkFromEnv} from './entitlement.js';
+import {profileHub, deleteOwnComment} from './profile.js';
 import {ApiError, clientIp, errorResponse, fail, json, originOf, readJson} from './util.js';
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const ECOSYSTEM_ORIGINS = [
+  'https://fqxxzyw.cn', 'https://www.fqxxzyw.cn', 'https://yukino.fqxxzyw.cn',
+  'https://archive.fqxxzyw.cn', 'https://loveyukino.fqxxzyw.cn',
+];
 
 function allowedOrigins(env, request) {
   const configured = String(env.ALLOWED_ORIGINS || '').split(',').map((item) => item.trim()).filter(Boolean);
+  // Preserve any deployed secret value while admitting the explicitly trusted sites.
+  if (env.APP_ENV === 'production') configured.push(...ECOSYSTEM_ORIGINS);
   try {
     const self = new URL(request.url);
     configured.push(self.origin);
@@ -88,6 +95,7 @@ export function createApi({env, db, fetchImpl = globalThis.fetch, mailer, now = 
       request,
       env,
       db,
+      blogDb: env.BLOG_DB,
       mailer: activeMailer,
       fetchImpl,
       now: now(),
@@ -152,6 +160,9 @@ export function createApi({env, db, fetchImpl = globalThis.fetch, mailer, now = 
       return resetPassword({...context, body: await readJson(request, MAX_BODY)});
     }
     if (path === '/api/v1/me' && method === 'GET') return me(context);
+    if (path === '/api/v1/profile/hub' && method === 'GET') return profileHub(context);
+    const profileComment = /^\/api\/v1\/profile\/comments\/([A-Za-z0-9_-]{1,128})$/.exec(path);
+    if (profileComment && method === 'DELETE') return deleteOwnComment({...context, commentId: profileComment[1]});
     if (path === '/api/v1/characters' && method === 'GET') return listCharacters(context);
     const character = /^\/api\/v1\/characters\/([a-zA-Z0-9_-]{1,100})$/.exec(path);
     if (character && character[1] !== 'yukino' && method === 'PUT') {

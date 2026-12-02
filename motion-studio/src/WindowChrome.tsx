@@ -19,6 +19,9 @@ declare global {
       onTheme?: (callback: (theme: SharedTheme) => void) => () => void;
       getCompanionModelRequest?: () => Promise<CompanionModelRequest | null>;
       readCompanionModel?: (revision: number) => Promise<CompanionModel>;
+      listDialogueMotions?: () => Promise<{ id: string; actionId: string; name: string; triggerHint: string }[]>;
+      saveDialogueMotion?: (payload: { id?: string; name?: string; triggerHint?: string; runtimeJson: string }) => Promise<{ id: string; actionId: string; name: string }>;
+      deleteDialogueMotion?: (id: string) => Promise<{ removed: boolean }>;
       onCompanionModel?: (callback: (request: CompanionModelRequest) => void) => () => void;
     };
   }
